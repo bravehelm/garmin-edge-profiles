@@ -10,6 +10,8 @@ Garmin doesn't document any of this, so a firmware update can move or rename a f
   the five hazard types; writes copy that. A written value showed in the menu only after a second restart.
 - Recurring time alert: message 16, the slot whose field 1 is 0 (time); field 2 = interval in ms,
   field 3 = enabled (1) or off (0).
+- Low-cadence alert: message 17, the record whose field 1 is 2 (cadence); field 2 = enabled (1) or
+  off (0), field 3 = minimum in rpm. Found on firmware 31.76. The device offers 40 to 140 in steps of 10.
 """
 from __future__ import annotations
 
@@ -18,7 +20,8 @@ import re
 from . import fit
 
 HAZARD_TYPES_ON, HAZARD_TYPES_OFF = 0xFFFFFFFF, 0xFFFFFFE0
-NAMES = ("climbpro", "hazards", "time_alert_min")
+NAMES = ("climbpro", "hazards", "time_alert_min", "cadence_alert_min")
+CADENCE_CHOICES = range(40, 141, 10)
 # Firmware versions on which the field locations above were checked by a one-setting diff and a write-back.
 VERIFIED = {"Edge 1040": ("31.33",)}
 
@@ -51,19 +54,31 @@ def _one(f: fit.FitFile, gnum: int) -> fit.Message:
     return msgs[0]
 
 
+def _alert_slot(f: fit.FitFile, gnum: int, kind: int):
+    return next((m for m in f.of(gnum) if m.get(1) == kind), None)
+
+
 def _time_slot(f: fit.FitFile):
-    return next((m for m in f.of(16) if m.get(1) == 0), None)
+    return _alert_slot(f, 16, 0)
+
+
+def _cadence_slot(f: fit.FitFile):
+    return _alert_slot(f, 17, 2)
 
 
 def read(f: fit.FitFile) -> dict:
-    """{'climbpro': 'on'|'off', 'hazards': 'on'|'off', 'time_alert_min': minutes or 'off'}"""
+    """{'climbpro': 'on'|'off', 'hazards': 'on'|'off', 'time_alert_min': minutes or 'off',
+    'cadence_alert_min': rpm or 'off'}"""
     onoff = lambda v: "on" if v == 1 else "off"
     slot = _time_slot(f)
     alert = "off"
     if slot is not None and slot.get(3) == 1 and isinstance(slot.get(2), int):
         alert = round(slot.get(2) / 60000, 3)
         alert = int(alert) if alert == int(alert) else alert
-    return {"climbpro": onoff(_one(f, 13).get(63)), "hazards": onoff(_one(f, 12).get(23)), "time_alert_min": alert}
+    cad = _cadence_slot(f)
+    cadence = cad.get(3) if cad is not None and cad.get(2) == 1 else "off"
+    return {"climbpro": onoff(_one(f, 13).get(63)), "hazards": onoff(_one(f, 12).get(23)), "time_alert_min": alert,
+            "cadence_alert_min": cadence}
 
 
 def edits(f: fit.FitFile, want: dict) -> list:
@@ -88,6 +103,16 @@ def edits(f: fit.FitFile, want: dict) -> list:
             out.append((slot.fields[3], 0))
         else:
             out += [(slot.fields[2], int(float(want["time_alert_min"]) * 60000)), (slot.fields[3], 1)]
+    if "cadence_alert_min" in want:
+        slot, rpm = _cadence_slot(f), want["cadence_alert_min"]
+        if slot is None:
+            raise fit.FitError("no cadence-alert record (message 17, type 2) in this file")
+        if rpm == "off":
+            out.append((slot.fields[2], 0))
+        elif rpm in CADENCE_CHOICES:
+            out += [(slot.fields[2], 1), (slot.fields[3], int(rpm))]
+        else:
+            raise fit.FitError(f"cadence alert must be off or 40 to 140 in steps of 10, not {rpm}")
     return out
 
 

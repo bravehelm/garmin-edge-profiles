@@ -22,8 +22,8 @@ python -m edgeprof show  Cycling.fit             # data screens and recurring al
 python -m edgeprof dump  Cycling.fit             # every message and field, raw
 python -m edgeprof diff  before.fit after.fit    # what changed between two copies
 python -m edgeprof set-screen Cycling.fit --screen 1 --fields "Speed,Cadence,Timer" --out new.fit
-python -m edgeprof get   Cycling.fit             # ClimbPro, road hazard warnings, time alert
-python -m edgeprof set   Cycling.fit --climbpro off --hazards off --time-alert 15 --out new.fit
+python -m edgeprof get   Cycling.fit             # ClimbPro, road hazard warnings, time and low-cadence alerts
+python -m edgeprof set   Cycling.fit --climbpro off --hazards off --time-alert 15 --cadence-alert 70 --out new.fit
 python -m edgeprof check expected.json Sports/ [--fix staging/]
 ```
 
@@ -51,6 +51,7 @@ diffing; Garmin doesn't document them, so check again after an update):
 | ClimbPro | message 13, field 63 | 1 on, 0 off |
 | Road hazard warnings (master switch) | message 12, field 23 | 1 on, 0 off. Turning it off on the device also clears the low 5 bits of field 25 (0xFFFFFFFF to 0xFFFFFFE0), most likely the five hazard types; `set` does the same |
 | Recurring time alert | message 16, slot with field 1 = 0 | field 2 = interval (ms), field 3 = 1 on, 0 off |
+| Low-cadence alert (found on firmware 31.76; a USB write not yet tried on a device) | message 17, record with field 1 = 2 | field 2 = 1 on, 0 off; field 3 = minimum rpm. The device offers 40 to 140 in steps of 10 |
 
 **Heart-rate zones and auto-detect** live in `Garmin/Settings/Settings.fit`, not in the profile files. With auto-detect
 on, the Edge raises max HR and LTHR on its own after rides, and Garmin Connect then syncs those raised values to your

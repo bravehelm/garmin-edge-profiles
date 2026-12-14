@@ -130,6 +130,10 @@ def get(args) -> int:
     return 0
 
 
+def _number_or_off(text: str):
+    return text if text == "off" else float(text)
+
+
 def _want(args) -> dict:
     want = {}
     if args.climbpro:
@@ -137,14 +141,16 @@ def _want(args) -> dict:
     if args.hazards:
         want["hazards"] = args.hazards
     if args.time_alert:
-        want["time_alert_min"] = "off" if args.time_alert == "off" else float(args.time_alert)
+        want["time_alert_min"] = _number_or_off(args.time_alert)
+    if args.cadence_alert:
+        want["cadence_alert_min"] = _number_or_off(args.cadence_alert)
     return want
 
 
 def set_(args) -> int:
     want = _want(args)
     if not want:
-        print("nothing to set: give --climbpro, --hazards or --time-alert", file=sys.stderr)
+        print("nothing to set: give --climbpro, --hazards, --time-alert or --cadence-alert", file=sys.stderr)
         return 2
     out = Path(args.out)
     if out.resolve() == Path(args.file).resolve():
@@ -238,11 +244,12 @@ def main(argv=None) -> int:
     s.add_argument("file"); s.add_argument("--screen", type=int, required=True)
     s.add_argument("--fields", required=True, help="comma-separated names or numeric IDs")
     s.add_argument("--out", required=True); s.set_defaults(fn=set_screen)
-    s = sub.add_parser("get", help="named settings: ClimbPro, road hazard warnings, time alert")
+    s = sub.add_parser("get", help="named settings: ClimbPro, road hazard warnings, time alert, low-cadence alert")
     s.add_argument("file"); s.set_defaults(fn=get)
     s = sub.add_parser("set", help="write a copy with named settings changed")
     s.add_argument("file"); s.add_argument("--climbpro", choices=("on", "off"))
     s.add_argument("--hazards", choices=("on", "off")); s.add_argument("--time-alert", help="minutes, or off")
+    s.add_argument("--cadence-alert", help="minimum rpm (40 to 140 in steps of 10), or off")
     s.add_argument("--out", required=True); s.set_defaults(fn=set_)
     s = sub.add_parser("check", help="compare a copied Sports folder with an expected-state JSON")
     s.add_argument("expected"); s.add_argument("sports"); s.add_argument("--fix", help="write corrected copies here")

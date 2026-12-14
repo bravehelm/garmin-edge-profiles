@@ -124,8 +124,8 @@ class EdgeProfTests(unittest.TestCase):
             fit.parse(bad.read_bytes())
 
 
-def make_settings_profile(climbpro=1, hazards=1, alert_ms=900000, alert_on=1):
-    """A profile with the messages `settings` reads: 12 (f23, f25), 13 (f63) and a type-0 slot in 16."""
+def make_settings_profile(climbpro=1, hazards=1, alert_ms=900000, alert_on=1, cadence_on=0):
+    """A profile with the messages `settings` reads: 12 (f23, f25), 13 (f63), a type-0 slot in 16, a type-2 record in 17."""
     body = _definition(0, 0, [(0, 1, 0x00), (3, 4, 0x8C)]) + bytes([0, 4]) + struct.pack("<I", 0)
     body += _definition(1, 12, [(23, 1, 0x00), (25, 4, 0x86)])
     body += bytes([1]) + struct.pack("<BI", hazards, 0xFFFFFFFF if hazards else 0xFFFFFFE0)
@@ -133,6 +133,8 @@ def make_settings_profile(climbpro=1, hazards=1, alert_ms=900000, alert_on=1):
     body += bytes([2]) + struct.pack("<BB", 1, climbpro)
     body += _definition(3, 16, [(1, 1, 0x00), (2, 4, 0x86), (3, 1, 0x00)])
     body += bytes([3]) + struct.pack("<BIB", 1, 1609344, 0) + bytes([3]) + struct.pack("<BIB", 0, alert_ms, alert_on)
+    body += _definition(4, 17, [(1, 1, 0x00), (2, 1, 0x00), (3, 4, 0x86)])
+    body += bytes([4]) + struct.pack("<BBI", 0, 0, 120) + bytes([4]) + struct.pack("<BBI", 2, cadence_on, 60)
     header = bytes([14, 0x20]) + struct.pack("<HI", 2100, len(body)) + b".FIT"
     header += struct.pack("<H", fit.crc16(header))
     data = header + body
@@ -149,19 +151,25 @@ class SettingsTests(unittest.TestCase):
 
     def test_read(self):
         f = fit.parse((self.sports / "CyclingGRAVEL.fit").read_bytes())
-        self.assertEqual(settings.read(f), {"climbpro": "on", "hazards": "on", "time_alert_min": 15})
+        self.assertEqual(settings.read(f), {"climbpro": "on", "hazards": "on", "time_alert_min": 15,
+                                            "cadence_alert_min": "off"})
         f = fit.parse((self.sports / "CyclingROAD.fit").read_bytes())
-        self.assertEqual(settings.read(f), {"climbpro": "on", "hazards": "off", "time_alert_min": "off"})
+        self.assertEqual(settings.read(f), {"climbpro": "on", "hazards": "off", "time_alert_min": "off",
+                                            "cadence_alert_min": "off"})
+        self.assertEqual(settings.read(fit.parse(make_settings_profile(cadence_on=1)))["cadence_alert_min"], 60)
 
     def test_set_changes_only_the_named_bytes(self):
         src, out = self.sports / "CyclingGRAVEL.fit", self.tmp / "new.fit"
-        rc = cli.main(["set", str(src), "--climbpro", "off", "--hazards", "off", "--time-alert", "20", "--out", str(out)])
+        rc = cli.main(["set", str(src), "--climbpro", "off", "--hazards", "off", "--time-alert", "20",
+                       "--cadence-alert", "70", "--out", str(out)])
         self.assertEqual(rc, 0)
         data = out.read_bytes()
         self.assertTrue(fit.check_crc(data))
         self.assertEqual(len(data), len(src.read_bytes()))
         f = fit.parse(data)
-        self.assertEqual(settings.read(f), {"climbpro": "off", "hazards": "off", "time_alert_min": 20})
+        self.assertEqual(settings.read(f), {"climbpro": "off", "hazards": "off", "time_alert_min": 20,
+                                            "cadence_alert_min": 70})
+        self.assertEqual((f.of(17)[0].get(2), f.of(17)[0].get(3)), (0, 120))
         self.assertEqual(f.of(12)[0].get(25), settings.HAZARD_TYPES_OFF)   # as the device writes it
         self.assertEqual(f.of(16)[0].get(2), 1609344)                        # other alert slots untouched
         self.assertEqual(cli.main(["set", str(src), "--out", str(out)]), 2)  # nothing to set
@@ -169,7 +177,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_check_and_fix(self):
         expected = self.tmp / "expected.json"
-        want = {"climbpro": "off", "hazards": "off", "time_alert_min": 15}
+        want = {"climbpro": "off", "hazards": "off", "time_alert_min": 15, "cadence_alert_min": 80}
         expected.write_text(json.dumps({"_note": "ignored", "CyclingGRAVEL.fit": want,
                                         "CyclingROAD.fit": {"hazards": "off"}}))
         fixdir = self.tmp / "fix"
@@ -184,6 +192,13 @@ class SettingsTests(unittest.TestCase):
         expected = self.tmp / "expected.json"
         expected.write_text(json.dumps({"CyclingMTB.fit": {"climbpro": "on"}}))
         self.assertEqual(cli.main(["check", str(expected), str(self.sports)]), 1)
+
+    def test_cadence_alert_off_and_values_the_device_lacks(self):
+        f = fit.parse(make_settings_profile(cadence_on=1))
+        self.assertEqual(settings.read(fit.parse(fit.patch(f, settings.edits(f, {"cadence_alert_min": "off"}))))["cadence_alert_min"], "off")
+        for rpm in (75, 30, 150):
+            with self.assertRaises(fit.FitError):
+                settings.edits(f, {"cadence_alert_min": rpm})
 
     def test_unknown_setting_is_refused(self):
         f = fit.parse((self.sports / "CyclingGRAVEL.fit").read_bytes())
